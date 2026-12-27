@@ -52,7 +52,8 @@ SENATE_URL_FALLBACKS = [
 # Optional local file fallbacks (JSON arrays).
 HOUSE_LOCAL_FALLBACK = Path("data/house_trades.json")
 SENATE_LOCAL_FALLBACK = Path("data/senate_trades.json")
-EXECUTIVE_LOCAL_FALLBACK = Path("data/executive_trades.json")
+EXECUTIVE_OGE_FILE = Path("data/executive_trades_oge.json")   # from fetch_executive.py
+EXECUTIVE_LOCAL_FALLBACK = Path("data/executive_trades.json")  # maintained by hand; used if the above is missing
 
 OUTPUT_DIR        = Path("output")
 RECENT_DAYS       = 14          # trades filed within this many days are "recent"
@@ -372,7 +373,8 @@ def load_normalized_local_trades(path):
             "type": normalise_type(r.get("type", "Unknown")),
             "amount_raw": r.get("amount_raw", ""),
             "amount": parse_amount(r.get("amount_raw")) if not r.get("amount") else r.get("amount"),
-            "trade_date": parse_date(r.get("trade_date")),
+            "trade_date": None if r.get("date_issue") else parse_date(r.get("trade_date")),
+            "date_issue": r.get("date_issue", ""),
             "filed_date": parse_date(r.get("filed_date")),
             "district": r.get("district", ""),
             "cap_gains_over_200": r.get("cap_gains_over_200", ""),
@@ -388,9 +390,10 @@ def load_all_trades():
         senate_urls.append(str(SENATE_LOCAL_FALLBACK))
     house_raw  = fetch_json(house_urls,  "house_trades")
     senate_raw = fetch_json(senate_urls, "senate_trades")
-    executive_local = load_normalized_local_trades(EXECUTIVE_LOCAL_FALLBACK)
+    executive_file = EXECUTIVE_OGE_FILE if EXECUTIVE_OGE_FILE.exists() else EXECUTIVE_LOCAL_FALLBACK
+    executive_local = load_normalized_local_trades(executive_file)
     if executive_local:
-        log.info("Loaded %d executive trades from %s", len(executive_local), EXECUTIVE_LOCAL_FALLBACK)
+        log.info("Loaded %d executive trades from %s", len(executive_local), executive_file)
     trades = normalise_house(house_raw) + normalise_senate(senate_raw) + executive_local
     # Sort newest first by filed date then trade date
     trades.sort(key=lambda x: (x["filed_date"] or date.min), reverse=True)

@@ -1,3 +1,4 @@
+import re
 from datetime import date, timedelta
 
 import pandas as pd
@@ -61,6 +62,8 @@ def build_asset_summary(filtered: pd.DataFrame) -> pd.DataFrame:
         )
 
     group_cols = ["politician", "asset", "asset_sector"]
+    # Trades with an impossible date have none; datetimes allow for gaps, date objects don't.
+    filtered = filtered.assign(trade_date=pd.to_datetime(filtered["trade_date"]))
 
     buys = (
         filtered[filtered["type"] == "Buy"]
@@ -74,6 +77,8 @@ def build_asset_summary(filtered: pd.DataFrame) -> pd.DataFrame:
     )
 
     summary = buys.merge(sells, on=group_cols, how="outer")
+    for col in ("buy_date", "sell_date"):
+        summary[col] = summary[col].dt.date
     summary["buy_value"] = summary["buy_value"].fillna(0.0)
     summary["sell_value"] = summary["sell_value"].fillna(0.0)
     summary["net_profit_est"] = summary["sell_value"] - summary["buy_value"]
@@ -100,6 +105,53 @@ def filter_frame(df: pd.DataFrame, selected_politicians: list[str], selected_par
     return work
 
 
+def parse_tickers(text: str) -> set[str]:
+    """Split "JPM, aapl" into {"JPM", "AAPL"}."""
+    return set(re.split(r"[\s,;]+", text.strip().upper())) - {""}
+
+
+def filter_columns(table: pd.DataFrame, key: str) -> pd.DataFrame:
+    """Show filters for the table's columns and return the rows that match."""
+    source = table  # choose widgets from the full table so they don't change as rows are filtered
+    with st.expander("Filter only this table by column"):
+        columns = st.multiselect("Columns to filter", options=list(table.columns), key=f"{key}_columns")
+        for col in columns:
+            values = source[col].dropna()
+            widget = f"{key}_{col}"
+            if values.empty:
+                st.caption(f"{col}: no values to filter")
+            elif isinstance(values.iloc[0], date):
+                low = st.date_input(f"{col} from", value=None, key=f"{widget}_from")
+                high = st.date_input(f"{col} to", value=None, key=f"{widget}_to")
+                if low:
+                    table = table[table[col].notna() & (table[col] >= low)]
+                if high:
+                    table = table[table[col].notna() & (table[col] <= high)]
+            elif pd.api.types.is_numeric_dtype(source[col]):
+                low = st.number_input(f"{col} at least", value=None, key=f"{widget}_min")
+                high = st.number_input(f"{col} at most", value=None, key=f"{widget}_max")
+                if low is not None:
+                    table = table[table[col] >= low]
+                if high is not None:
+                    table = table[table[col] <= high]
+            elif col == "ticker":
+                text = st.text_input("ticker is (separate several with commas)", key=widget)
+                wanted = parse_tickers(text)
+                if wanted:
+                    table = table[table[col].isin(wanted)]
+            elif values.nunique() <= 500:
+                chosen = st.multiselect(f"{col} is", options=sorted(values.unique()), key=f"{widget}_list")
+                if chosen:
+                    table = table[table[col].isin(chosen)]
+            else:
+                text = st.text_input(f"{col} contains", key=widget)
+                if text.strip():
+                    table = table[table[col].str.contains(text.strip(), case=False, regex=False, na=False)]
+        if columns:
+            st.caption(f"{len(table):,} rows match")
+    return table
+
+
 def main() -> None:
     df = get_trade_dataframe()
     if df.empty:
@@ -111,6 +163,8 @@ def main() -> None:
 
     with st.sidebar:
         st.header("Filters")
+        tickers = parse_tickers(st.text_input("Ticker", placeholder="e.g. JPM, AAPL", key="ticker",
+                                              help="Filters the whole page. Press Enter to apply."))
         date_basis = st.radio("Date Basis", options=["Trade Date", "Filed Date"], index=0)
 
         all_chambers = sorted(df["chamber"].dropna().unique().tolist())
@@ -163,6 +217,12 @@ def main() -> None:
     else:
         df = df.iloc[0:0]
 
+    if tickers:
+        missing = tickers - set(df["ticker"])
+        if missing:
+            st.warning(f"No trades found for ticker: {', '.join(sorted(missing))}")
+        df = df[df["ticker"].isin(tickers)]
+
     filtered = filter_frame(df, selected_politicians, selected_parties, start_dt, end_dt, date_basis)
     asset_summary = build_asset_summary(filtered)
 
@@ -186,8 +246,9 @@ def main() -> None:
         rc1.metric("Recent Trades", f"{len(recent):,}")
         rc2.metric("Recent Buys", f"{(recent['type'] == 'Buy').sum():,}")
         rc3.metric("Recent Sells", f"{(recent['type'] == 'Sell').sum():,}")
+        recent_view = filter_columns(recent[recent_view_cols], "recent")
         st.dataframe(
-            recent[recent_view_cols].sort_values(date_col, ascending=False),
+            recent_view.sort_values(date_col, ascending=False),
             use_container_width=True,
         )
 
@@ -214,10 +275,10 @@ def main() -> None:
         )
         .sort_values(["estimated_value", "trades"], ascending=[False, False])
     )
-    st.dataframe(by_pol, use_container_width=True)
+    st.dataframe(filter_columns(by_pol, "politicians"), use_container_width=True)
 
     st.subheader("By Asset (Buy Date / Sell Date / Net Profit)")
-    st.dataframe(asset_summary, use_container_width=True)
+    st.dataframe(filter_columns(asset_summary, "assets"), use_container_width=True)
 
     st.subheader("Filtered Trades")
     view_cols = [
@@ -234,9 +295,10 @@ def main() -> None:
         "amount_raw",
         "amount",
     ]
-    st.dataframe(filtered[view_cols].sort_values(date_col, ascending=False), use_container_width=True)
+    trades_view = filter_columns(filtered[view_cols], "trades")
+    st.dataframe(trades_view.sort_values(date_col, ascending=False), use_container_width=True)
 
-    csv_data = filtered[view_cols].to_csv(index=False).encode("utf-8")
+    csv_data = trades_view.to_csv(index=False).encode("utf-8")
     st.download_button("Download Filtered CSV", data=csv_data, file_name="filtered_trades.csv", mime="text/csv")
 
 

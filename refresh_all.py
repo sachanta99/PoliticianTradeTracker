@@ -3,7 +3,8 @@ Refresh all trade data in one shot:
   1. Fetch House PTR trade data (2024 on) from House Clerk PDFs
   2. Fetch Senate trade data: GitHub archive (2012-2020) plus eFD filings (2021 on)
   3. Clean names, parties, tickers and sectors (see enrich_trades.py), and save
-  4. Clear file caches so Streamlit picks up fresh data
+  4. Fetch executive branch trades (see fetch_executive.py)
+  5. Clear file caches so Streamlit picks up fresh data
 
 Usage:
     python refresh_all.py
@@ -17,6 +18,7 @@ from pathlib import Path
 import requests
 
 from enrich_trades import enrich
+from fetch_executive import save_executive_trades
 from fetch_house_ptr import fetch_house_trades
 from fetch_senate_ptr import drop_refiled_trades, fetch_senate_ptrs, load_saved_trades, merge_trades
 
@@ -73,15 +75,15 @@ def main():
     DATA_DIR.mkdir(exist_ok=True)
 
     log.info("=" * 50)
-    log.info("Step 1/4: Fetching House PTR data (2024 on)")
+    log.info("Step 1/5: Fetching House PTR data (2024 on)")
     house_trades = fetch_house_trades(list(range(2024, date.today().year + 1)))
 
     log.info("=" * 50)
-    log.info("Step 2/4: Fetching Senate data")
+    log.info("Step 2/5: Fetching Senate data")
     senate_records = collect_senate()
 
     log.info("=" * 50)
-    log.info("Step 3/4: Cleaning names, parties, tickers and sectors")
+    log.info("Step 3/5: Cleaning names, parties, tickers and sectors")
     enrich(house_trades, senate_records)
     for name, records in (("house", house_trades), ("senate", senate_records)):
         path = DATA_DIR / f"{name}_trades.json"
@@ -90,17 +92,22 @@ def main():
         log.info("%s: %d trades saved → %s", name.title(), len(records), path)
 
     log.info("=" * 50)
-    log.info("Step 4/4: Clearing file caches")
+    log.info("Step 4/5: Fetching executive branch trades")
+    try:
+        executive_count = save_executive_trades()
+    except (requests.RequestException, RuntimeError, KeyError, ValueError) as e:
+        log.warning("Executive trades not refreshed, keeping the previous file: %s", e)
+        executive_count = 0
+
+    log.info("=" * 50)
+    log.info("Step 5/5: Clearing file caches")
     clear_file_caches()
 
     log.info("=" * 50)
     log.info("Done. Restart Streamlit to load fresh data.")
     log.info("  House:    %d trades", len(house_trades))
     log.info("  Senate:   %d records", len(senate_records))
-    exec_path = DATA_DIR / "executive_trades.json"
-    if exec_path.exists():
-        exec_data = json.loads(exec_path.read_text())
-        log.info("  Executive:%d trades (static, update manually)", len(exec_data))
+    log.info("  Executive:%s", f"{executive_count} trades" if executive_count else "not refreshed")
 
 
 if __name__ == "__main__":
