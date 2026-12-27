@@ -8,6 +8,16 @@ Runs on your own computer as a web page, with an optional Excel report.
 - See trades over time, by politician and by asset
 - Download the filtered trades as CSV
 
+## Screenshots
+
+**The whole page filtered to one ticker, here NVDA**
+
+![Trade totals and recent NVDA trades, with filters on the left](docs/images/overview.png)
+
+**Trades over time and by politician**
+
+![Line chart of estimated trade value and a table of politicians trading NVDA](docs/images/by-politician.png)
+
 ## How it works
 
 ![Public sources flow through refresh_all.py into the data folder, then to the Streamlit app and Excel report](architecture.svg)
