@@ -1,0 +1,6 @@
+streamlit>=1.58
+pandas>=3.0
+requests
+pypdf>=6.12
+openpyxl
+schedule
