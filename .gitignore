@@ -1,0 +1,11 @@
+# Python
+.venv/
+__pycache__/
+
+# Downloaded and generated data (rebuild with refresh_all.py)
+.cache/
+data/
+output/
+
+# Personal Claude Code settings
+.claude/settings.local.json
